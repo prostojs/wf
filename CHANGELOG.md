@@ -1,3 +1,12 @@
+## [0.3.2](https://github.com/prostojs/wf/compare/v0.3.1...v0.3.2) (2026-12-06)
+
+
+### Features
+
+* **outlets:** HandleStateStrategy.storeKeysFor(token) returns the store keys behind a token ([7b8b723](https://github.com/prostojs/wf/commit/7b8b723613d54fbaef8282ca0b36f237b0f4f6f3))
+
+
+
 ## [0.3.1](https://github.com/prostojs/wf/compare/v0.3.0...v0.3.1) (2026-11-07)
 
 
