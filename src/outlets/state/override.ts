@@ -15,7 +15,7 @@ import type { WfPersistOptions } from './ttl';
  * them. When one is overridden, the entry variant delegates to it and reports
  * the expiry as unknown.
  *
- * TODO(0.4.0): invert this together with the `rawFallback` removal — make
+ * TODO: invert this together with the `rawFallback` removal — make
  * `consumeEntry()`/`persistEntry()` the primary hooks, derive `consume()`/
  * `persist()` from them, and drop the prototype check.
  */

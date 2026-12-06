@@ -100,7 +100,7 @@ export function assertBound(value: number, label: string): void {
 
 /**
  * The options for a strategy that may read only `ttl` (one without
- * `persistEntry()`, e.g. written against 0.2.x): `expiresAt` folded into a
+ * `persistEntry()`): `expiresAt` folded into a
  * single `ttl` with the "earlier wins" rule — the remaining lifetime of the
  * earliest bound, at least 1 ms (a bound already past persists as "expired
  * now", never as "no expiry"). `{ ttl: 0 }` only when there is no bound.

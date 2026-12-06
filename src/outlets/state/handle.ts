@@ -30,9 +30,9 @@ export interface WfHandleHashOptions {
      */
     secret?: string | Buffer;
     /**
-     * Upgrade aid: when the hashed key misses, look the token up under its
-     * raw (unhashed) key as well, so handles issued before `hashHandles` was
-     * turned on still resume. Default: `true` with the default
+     * Raw-key fallback: when the hashed key misses, look the token up under
+     * its raw (unhashed) key as well, so handles stored while `hashHandles`
+     * was off still resume. Default: `true` with the default
      * `generateHandle`; with a custom `generateHandle` the fallback needs
      * `legacyHandle` and is off without it (`rawFallback: true` without
      * `legacyHandle` throws).
@@ -45,20 +45,18 @@ export interface WfHandleHashOptions {
      * back. An explicit `generateHandle` — even `randomUUID` — counts as
      * custom.
      *
-     * @deprecated Temporary. Available in 0.3.x only; 0.4.0 removes the
-     * option and the fallback (and inverts the consume/persist override
-     * bridge, see `override.ts`). Handles that never expire (no
-     * `defaultTtl`) and were issued before the upgrade stop resolving at
-     * 0.4.0.
+     * @deprecated Temporary: the option and the fallback will be removed,
+     * and raw-key entries stop resolving then. Set a `defaultTtl` so they
+     * expire.
      */
     rawFallback?: boolean;
     /**
      * For a custom `generateHandle`: `true` when `token` has the exact shape
-     * your generator issued before the upgrade. Required for the raw-key
-     * fallback with a custom generator. Make it strict — it decides which
-     * tokens may reach the store unhashed.
+     * your generator issued while `hashHandles` was off. Required for the
+     * raw-key fallback with a custom generator. Make it strict — it decides
+     * which tokens may reach the store unhashed.
      *
-     * @deprecated Goes away with `rawFallback` in 0.4.0.
+     * @deprecated Goes away together with `rawFallback`.
      */
     legacyHandle?: (token: string) => boolean;
 }
@@ -71,8 +69,8 @@ export interface HandleStateConfig {
     /**
      * Custom handle generator. Default: `crypto.randomUUID`; with
      * `hashHandles` on, 22 base64url characters (128 random bits) that never
-     * contain `wfh`/`wfk` in any case — a shape the 0.3.x raw-key fallback
-     * never considers, so new handles skip it entirely.
+     * contain `wfh`/`wfk` in any case — a shape the raw-key fallback never
+     * considers, so new handles skip it entirely.
      */
     generateHandle?: () => string;
     /**
@@ -103,8 +101,8 @@ const DEFAULT_HANDLE_RE =
 /**
  * The store key `HandleStateStrategy({ hashHandles })` uses for a handle:
  * `wfh1_` + base64url(SHA-256(handle)), or `wfk1_` + base64url(HMAC-SHA-256)
- * when a secret is given. Use it to reach a hashed entry in the store
- * directly, for example to revoke a handle.
+ * when a secret is given. To find the entry behind a token, use
+ * `HandleStateStrategy.storeKeysFor()`: it also covers the raw-key fallback.
  *
  * @throws if `secret` is given but empty
  */
@@ -148,12 +146,20 @@ function hashedModeHandle(): string {
  *   Call `super.consume()` / `super.persist()` from the override, never the
  *   `*Entry()` variants.
  * - `hashHandles` keeps the handles out of the store (see `HandleStateConfig`).
+ * - `storeKeysFor()` names the store keys behind a token, for code that reads
+ *   the store itself.
  */
 export class HandleStateStrategy implements WfStateStrategy {
     private readonly hashSecret?: string | Buffer;
     private readonly hashing: boolean;
     private readonly newHandle: () => string;
-    /** Which tokens may take the 0.3.x raw-key fallback; unset = none. */
+    /**
+     * Which tokens may take the raw-key fallback; unset = none. Only tokens
+     * positively shaped like a handle issued without hashing qualify, so a
+     * key read from the store cannot be replayed as a token — not even through a
+     * store whose key comparison ignores case, padding, accents or
+     * normalisation.
+     */
     private readonly isLegacyHandle?: (token: string) => boolean;
 
     constructor(private config: HandleStateConfig) {
@@ -243,6 +249,24 @@ export class HandleStateStrategy implements WfStateStrategy {
         return this.lookup(token, 'getAndDelete');
     }
 
+    /**
+     * The store keys the state behind `token` may live under, in the order
+     * `retrieve()` and `consume()` look them up: the token's own key
+     * (`hashWfHandle(token, secret)` with `hashHandles`, else the token
+     * itself), then its raw key when the raw-key fallback applies to the
+     * token (see `WfHandleHashOptions.rawFallback`).
+     *
+     * For code that reads the store itself, e.g. to tell an unknown token
+     * from an expired one or to read columns kept next to the state. To
+     * delete the state behind a token, call `consume(token)`.
+     *
+     * @param token — the token `persist()` returned
+     */
+    storeKeysFor(token: string): string[] {
+        const key = this.hashing ? hashWfHandle(token, this.hashSecret) : token;
+        return this.isLegacyHandle?.(token) ? [key, token] : [key];
+    }
+
     private async write(
         state: WfState,
         options: WfPersistOptions | undefined,
@@ -250,15 +274,16 @@ export class HandleStateStrategy implements WfStateStrategy {
     ): Promise<WfPersistedEntry> {
         const expiresAt = resolveExpiresAt(options, this.config.defaultTtl);
         const handle = overrides?.handle ?? this.newHandle();
-        const legacy = this.legacyKey(handle);
-        if (overrides?.handle !== undefined && legacy !== undefined) {
-            // A re-used handle may still have a pre-upgrade entry under its
-            // raw key. Remove it BEFORE writing the hashed one, so the state
-            // never exists under both keys (two keys = two consumes succeed).
-            await this.config.store.delete(legacy);
+        const [key, ...older] = this.storeKeysFor(handle);
+        if (overrides?.handle !== undefined) {
+            // A re-used handle may still have an entry under its raw key
+            // (stored while hashing was off). Remove it BEFORE writing the
+            // hashed one, so the state never exists under both keys (two
+            // keys = two consumes succeed).
+            for (const k of older) await this.config.store.delete(k);
         }
         await this.config.store.set(
-            this.keyOf(handle),
+            key,
             seal(state, expiresAt ?? 0),
             expiresAt,
         );
@@ -266,8 +291,8 @@ export class HandleStateStrategy implements WfStateStrategy {
     }
 
     /**
-     * Read (`get`) or take (`getAndDelete`) the entry for a token, falling
-     * back to its raw key for pre-upgrade handles.
+     * Read (`get`) or take (`getAndDelete`) the entry under the first of
+     * `storeKeysFor(token)` that holds one.
      */
     private async lookup(
         token: string,
@@ -276,26 +301,11 @@ export class HandleStateStrategy implements WfStateStrategy {
         const { store } = this.config;
         // Each getAndDelete is atomic and an entry lives under one key only,
         // so among concurrent consumers exactly one gets it.
-        let entry = await store[op](this.keyOf(token));
-        const legacy = entry ? undefined : this.legacyKey(token);
-        if (legacy !== undefined) entry = await store[op](legacy);
-        return open(entry);
-    }
-
-    /** The store key for a handle. */
-    private keyOf(handle: string): string {
-        return this.hashing ? hashWfHandle(handle, this.hashSecret) : handle;
-    }
-
-    /**
-     * The raw key to try when the hashed one misses (0.3.x upgrade aid), or
-     * `undefined`. Only tokens positively shaped like a pre-upgrade handle
-     * qualify (see the constructor), so a key read from the store cannot be
-     * replayed as a token — not even through a store whose key comparison
-     * ignores case, padding, accents or normalisation.
-     */
-    private legacyKey(token: string): string | undefined {
-        return this.isLegacyHandle?.(token) ? token : undefined;
+        for (const key of this.storeKeysFor(token)) {
+            const entry = await store[op](key);
+            if (entry) return open(entry);
+        }
+        return null;
     }
 }
 

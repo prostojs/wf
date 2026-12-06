@@ -6,8 +6,9 @@ export interface WfConsumedEntry {
     state: WfState;
     /**
      * Absolute expiry as a ms timestamp. `0` = never expires.
-     * `undefined` = UNKNOWN (e.g. an entry written by 0.2.x to a store that
-     * does not return `expiresAt`): callers MUST NOT restore such a state,
+     * `undefined` = UNKNOWN (e.g. an entry put in the store without
+     * `persist()`, in a store that does not return `expiresAt`): callers
+     * MUST NOT restore such a state,
      * because any expiry they pick may extend the token.
      */
     expiresAt: number | undefined;
@@ -158,8 +159,8 @@ export interface WfStateStrategy {
      *
      * Implementing it is the signal that the strategy HONOURS
      * `options.expiresAt` (and the "earlier of `ttl`/`expiresAt` wins" rule).
-     * A strategy without it may read only `ttl` (strategies written against
-     * 0.2.x do), so callers with an absolute expiry should use
+     * A strategy without it may read only `ttl`, so callers with an
+     * absolute expiry should use
      * `persistEntry()` when present and otherwise fall back to `persist()`
      * with a `ttl` (as `mintWfStateToken` does).
      *

@@ -141,6 +141,8 @@ const strategyMakers: Array<[string, (defaultTtl?: number) => AnyStrategy]> = [
     ],
 ];
 
+const hexHandle = () => randomBytes(16).toString('hex');
+
 type HandleVariant = [string, Omit<HandleStateConfig, 'store'>];
 const handleVariants: HandleVariant[] = [
     ['plain', {}],
@@ -939,6 +941,7 @@ describe('hashHandles', () => {
             for (let i = 0; i < 20; i++) {
                 const t = await s.persist(state(i));
                 tokens.push(t);
+                expect(s.storeKeysFor(t)).toEqual([hashWfHandle(t, secret)]);
                 await s.retrieve(t);
                 if (i % 2) await s.consume(t);
             }
@@ -1047,7 +1050,6 @@ describe('hashHandles', () => {
     });
 
     describe('a leaked hashed key is never usable as a token', () => {
-        const hexHandle = () => randomBytes(16).toString('hex');
         const configs: Array<[string, Omit<HandleStateConfig, 'store'>]> = [
             ['hashHandles: true', { hashHandles: true }],
             ['hashHandles + secret', { hashHandles: { secret: 's' } }],
@@ -1094,6 +1096,9 @@ describe('hashHandles', () => {
                         for (const forged of keyVariants(
                             hashWfHandle(t, secret),
                         )) {
+                            expect(s.storeKeysFor(forged), forged).toEqual([
+                                hashWfHandle(forged, secret),
+                            ]);
                             expect(await s.retrieve(forged), forged).toBeNull();
                             expect(await s.consume(forged), forged).toBeNull();
                             expect(
@@ -1312,6 +1317,119 @@ describe('hashHandles', () => {
             }
             expect(seen).toEqual(['abc', 'ok-1']);
         });
+    });
+});
+
+describe('storeKeysFor', () => {
+    const uuid = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    const customLegacy: HandleVariant = [
+        'custom handles + legacyHandle',
+        {
+            generateHandle: hexHandle,
+            hashHandles: { legacyHandle: (t) => /^custom-\d+$/.test(t) },
+        },
+    ];
+
+    it.each([
+        ['plain: the token itself', {}, 'any-token', ['any-token']],
+        [
+            'hashHandles, UUID v4: hashed key, then raw key',
+            { hashHandles: true },
+            uuid,
+            [hashWfHandle(uuid), uuid],
+        ],
+        [
+            'hashHandles, uppercase UUID: hashed key only',
+            { hashHandles: true },
+            uuid.toUpperCase(),
+            [hashWfHandle(uuid.toUpperCase())],
+        ],
+        [
+            'hashHandles + secret, UUID v4: HMAC key, then raw key',
+            { hashHandles: { secret: 'pepper', rawFallback: true } },
+            uuid,
+            [hashWfHandle(uuid, 'pepper'), uuid],
+        ],
+        [
+            'hashHandles, no fallback: hashed key only',
+            { hashHandles: { rawFallback: false } },
+            uuid,
+            [hashWfHandle(uuid)],
+        ],
+        [
+            'legacyHandle accepts: hashed key, then raw key',
+            customLegacy[1],
+            'custom-1',
+            [hashWfHandle('custom-1'), 'custom-1'],
+        ],
+        [
+            'legacyHandle rejects: hashed key only',
+            customLegacy[1],
+            uuid,
+            [hashWfHandle(uuid)],
+        ],
+    ] as Array<[string, Omit<HandleStateConfig, 'store'>, string, string[]]>)(
+        '%s',
+        (_label, cfg, token, expected) => {
+            const s = new HandleStateStrategy({
+                ...cfg,
+                store: new WfStateStoreMemory(),
+            });
+            expect(s.storeKeysFor(token)).toEqual(expected);
+        },
+    );
+
+    it.each([...handleVariants, customLegacy])(
+        '%s: persist() writes the first key; retrieve() and consume() read all of them, in order',
+        async (_label, cfg) => {
+            const { inner, store, calls } = recording();
+            const s = new HandleStateStrategy({ ...cfg, store });
+            const spent = await s.persist(state(1));
+            expect([...peek(inner).keys()]).toEqual([s.storeKeysFor(spent)[0]]);
+            expect(await s.consume(spent)).toEqual(state(1));
+            for (const t of [spent, uuid, 'custom-1', hashWfHandle(uuid)]) {
+                calls.length = 0;
+                expect(await s.retrieve(t)).toBeNull();
+                expect(await s.consume(t)).toBeNull();
+                const keys = s.storeKeysFor(t);
+                expect(calls, t).toEqual([
+                    ...keys.map((k) => `get:${k}`),
+                    ...keys.map((k) => `getAndDelete:${k}`),
+                ]);
+            }
+        },
+    );
+
+    it('a hit on the first key stops the lookup: the raw key is never read', async () => {
+        const { inner, store, calls } = recording();
+        await inner.set(uuid, state(1)); // stored while hashing was off
+        const s = new HandleStateStrategy({ store, hashHandles: true });
+        await s.persist(state(2), undefined, { handle: uuid });
+        const [hashed, raw] = s.storeKeysFor(uuid);
+        expect(raw).toBe(uuid);
+        calls.length = 0;
+        expect(await s.retrieve(uuid)).toEqual(state(2));
+        expect(calls).toEqual([`get:${hashed}`]);
+        calls.length = 0;
+        expect(await s.consume(uuid)).toEqual(state(2));
+        expect(calls).toEqual([`getAndDelete:${hashed}`]);
+    });
+
+    it('persist() deletes the raw key only when it re-uses a handle', async () => {
+        // New handles that also pass legacyHandle: only a re-used handle may
+        // have an entry under its raw key.
+        const { store, calls } = recording();
+        const s = new HandleStateStrategy({
+            store,
+            generateHandle: hexHandle,
+            hashHandles: { legacyHandle: (t) => /^[0-9a-f]{32}$/.test(t) },
+        });
+        const t = await s.persist(state(1));
+        expect(s.storeKeysFor(t)).toEqual([hashWfHandle(t), t]);
+        expect(calls).toEqual([`set:${hashWfHandle(t)}`]);
+        calls.length = 0;
+        await s.persist(state(2), undefined, { handle: t });
+        expect(calls).toEqual([`delete:${t}`, `set:${hashWfHandle(t)}`]);
     });
 });
 

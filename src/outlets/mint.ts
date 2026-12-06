@@ -89,7 +89,7 @@ export type WfMintResult<T, IR> =
  *
  * The token is the strategy's raw token. A token that must resume through a
  * `@wooksjs/event-wf` outlet trigger also needs the strategy-name prefix that
- * trigger expects; wooks will provide a wrapper for that.
+ * trigger expects; mint those with `mintWfToken()` from `@wooksjs/event-wf`.
  *
  * Use `HandleStateStrategy` (ideally with `hashHandles`) for invite-style
  * tokens: they are single-use, unlike `EncapsulatedStateStrategy` tokens.

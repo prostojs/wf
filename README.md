@@ -495,17 +495,17 @@ try {
 ```
 
 - Never substitute a value for an unknown expiry (`?? 0` would make the token
-  permanent). The expiry is unknown for entries written by 0.2.x (unless the
-  store returns a bound), for stores that drop `state.meta`, and when a
-  subclass overrides `consume()`.
+  permanent). The expiry is unknown for entries put in the store without
+  `persist()` (unless the store returns a bound), for stores that drop
+  `state.meta`, and when a subclass overrides `consume()`.
 - `HandleStateStrategy` records the expiry it applied inside the persisted
   state (under the reserved `state.meta.__wfExpiry`, removed again on every
   read), so it knows the expiry even when your store leaves expiry to its
   backend (Redis `PX`, a MongoDB TTL index) and returns only `{ state }`.
 - `persistEntry` is the signal that a strategy **honours `expiresAt`**. Both
   entry methods are optional on `WfStateStrategy`; a strategy without
-  `persistEntry` (e.g. one written against 0.2.x) may read only `ttl`, so pass
-  it a `ttl` instead (`mintWfStateToken` does this automatically).
+  `persistEntry` may read only `ttl`, so pass it a `ttl` instead
+  (`mintWfStateToken` does this automatically).
 - Subclasses: if you override `consume()` or `persist()`, the entry variant
   delegates to your override and reports the expiry as unknown (`persistEntry`
   then passes `expiresAt` folded into a `ttl`). Call `super.consume()` /
@@ -547,14 +547,13 @@ const strategy = new HandleStateStrategy({
 - Default: off. Turn it on for every instance at once; a flow paused on an
   instance with hashing cannot be resumed on one without it.
 
-**Upgrade (raw-key fallback).** When the hashed key misses, the strategy also
-looks the token up under its raw key, so handles issued before you turned
-`hashHandles` on keep working; re-persisting such a handle moves it to the
-hashed key. The fallback only applies to tokens positively shaped like a
-pre-upgrade handle:
+**Raw-key fallback.** When the hashed key misses, the strategy also looks the
+token up under its raw key, so handles stored while `hashHandles` was off keep
+working; re-persisting such a handle moves it to the hashed key. The fallback
+only applies to tokens positively shaped like a handle issued without hashing:
 
-- with the default `generateHandle`: a strict lowercase UUID v4 (what 0.2.x
-  issued);
+- with the default `generateHandle`: a strict lowercase UUID v4 (what the
+  default generator issues with hashing off);
 - with a custom `generateHandle`: whatever `hashHandles.legacyHandle(token)`
   accepts. Without `legacyHandle` the fallback is off (fails closed), and
   `rawFallback: true` without it throws. An explicit `generateHandle` counts
@@ -562,7 +561,10 @@ pre-upgrade handle:
 - Never for tokens that are not printable ASCII (`/^[\x21-\x7e]+$/`: no
   whitespace, accents or compatibility characters) or that contain `wfh` /
   `wfk` in any case. `legacyHandle` is only ever called with tokens that pass
-  this check.
+  this check. Unhashed handles containing `wfh`/`wfk` therefore stop resolving
+  as soon as `hashHandles` is on (about 0.1% of 22-character random base64url
+  handles contain one; hex handles never do): re-issue them, or keep hashing
+  off until they expire.
 
 ```ts
 hashHandles: {
@@ -570,10 +572,36 @@ hashHandles: {
 }
 ```
 
-`hashHandles: { rawFallback: false }` turns the fallback off. It exists in
-**0.3.x only: 0.4.0 removes it** (and `legacyHandle`), after which pre-upgrade
-handles no longer resolve. Turn `hashHandles` on at least one full TTL before
-upgrading to 0.4.0.
+`hashHandles: { rawFallback: false }` turns the fallback off. `rawFallback`
+and `legacyHandle` are deprecated: the fallback is temporary, and raw-key
+entries stop resolving once it is removed. Set a `defaultTtl` so they expire;
+a raw-key handle that never expires would be stranded.
+
+#### Finding the stored entry behind a token (`storeKeysFor`)
+
+`retrieve()` returns `null` both for a token that never existed and for one
+that expired. To tell them apart, or to read columns your store keeps next to
+the state, query your store with `strategy.storeKeysFor(token)`: the keys the
+state may live under, in the order `retrieve()` and `consume()` try them (the
+token's own key, hashed with `hashHandles`; then its raw key when the fallback
+above applies). Use it instead of deriving the keys yourself.
+
+```ts
+const keys = strategy.storeKeysFor(token);
+const row = await wfStates.findOne({ key: { $in: keys } }); // your store's table
+if (!row) return notFound(); // wrong link, already used or revoked
+if (row.expiresAt && row.expiresAt < Date.now()) return expired();
+```
+
+Telling "expired" from "unknown" needs a store that keeps expired rows until
+they are cleaned up (a SQL table swept by `cleanup()`, for example). With
+`WfStateStoreMemory`, Redis `PX` or a MongoDB TTL index an expired row may
+already be gone, and then reads as unknown.
+
+To delete the state behind a token, call `strategy.consume(token)`; it removes
+the entry under whichever key holds it. Both methods take the token
+`persist()` returned: for a `@wooksjs/event-wf` trigger token, pass the part
+after its `<strategy>.` prefix.
 
 #### Minting a token without a request (`mintWfStateToken`)
 
@@ -614,7 +642,7 @@ if (token) await sendInviteEmail(`https://app.example.com/invite?wfs=${token}`);
   minted, never a caller-chosen handle.
 - The token is the strategy's raw token. A token that must resume through a
   `@wooksjs/event-wf` outlet trigger also needs the strategy-name prefix that
-  trigger expects; wooks will provide a wrapper for that.
+  trigger expects; mint those with `mintWfToken()` from `@wooksjs/event-wf`.
 
 #### Implementing a `WfStateStore`
 
@@ -677,32 +705,6 @@ accordingly, e.g. `checkWfStateStoreContract(make, { expiryProbeMs: 3000 })`.
 
 `WfStateStoreMemory` meets this contract within one process (dev and tests
 only; state is lost on restart and not shared between instances).
-
-#### Upgrading to 0.3.0
-
-- [ ] **Custom stores:** run `checkWfStateStoreContract` (see
-  [Implementing a `WfStateStore`](#implementing-a-wfstatestore)), in
-  particular atomic `getAndDelete`, the key column collation (rule 5) and
-  keeping `state.meta`.
-- [ ] **Custom strategies:** implement `persistEntry` only if `persist()`
-  honours `expiresAt` (see
-  [`persistEntry` / `consumeEntry`](#expiry-aware-persist-and-consume-persistentry--consumeentry)).
-- [ ] **Subclasses overriding `consume()`/`persist()`:** call `super`, never the
-  entry variants.
-- [ ] **Before enabling `hashHandles`:** read
-  [Hashing handles at rest](#hashing-handles-at-rest-hashhandles). New
-  handles are no longer UUIDs while it is on; check that nothing parses them.
-- [ ] **Set a `defaultTtl`** before moving to 0.4.0: a pre-upgrade raw handle
-  that never expires is stranded once 0.4.0 removes the raw-key fallback.
-- [ ] **Custom handles containing `wfh`/`wfk`:** the fallback never accepts
-  them. About 0.1% of 22-character random base64url handles contain one (hex
-  handles never do); such pre-upgrade handles stop resolving as soon as
-  `hashHandles` is on. Re-issue them, or keep hashing off until they expire.
-- [ ] **Rollback to 0.2.x:** entries written by 0.3.0 still resume if
-  `hashHandles` was off, but 0.2.x does not strip `state.meta.__wfExpiry`, so
-  their state carries it. With `hashHandles` on, 0.2.x cannot find hashed
-  entries at all: a rollback strands every token issued since hashing was
-  enabled.
 
 #### Security note — token replay
 
