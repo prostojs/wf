@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { Workflow, createStep } from '../index';
 import { outletEmail } from './helpers';
-import { mintWfStateToken } from './mint';
+import { WF_MINTED_EXPIRY_KEY, mintWfStateToken } from './mint';
 import { EncapsulatedStateStrategy } from './state/encapsulated';
 import { HandleStateStrategy, hashWfHandle } from './state/handle';
 import type { HandleStateConfig } from './state/handle';
@@ -1631,6 +1631,7 @@ describe('mintWfStateToken', () => {
         expect((await b.retrieve(minted.token!))!.meta).toEqual({
             finished: false,
             outlet: 'email',
+            [WF_MINTED_EXPIRY_KEY]: minted.expiresAt, // b has a defaultTtl
         });
 
         const m2 = await mintWfStateToken(inviteWorkflow(), {
@@ -1641,6 +1642,93 @@ describe('mintWfStateToken', () => {
         });
         expect((await a.retrieve(m2.token!))!.meta).toEqual({
             source: 'admin',
+        });
+    });
+
+    // The minted expiry is recorded in state.meta so that a layer re-pausing
+    // under the same token can keep it as a bound (the link must not be
+    // extended by a failed attempt). It must equal the expiry actually applied.
+    it.each([
+        // [options.ttl, step expires offset, defaultTtl, recorded offset (null = nothing)]
+        [60_000, undefined, undefined, 60_000],
+        [60_000, 5_000, 1_000, 5_000], // the step's earlier expires is the token's
+        [undefined, undefined, 1_000, 1_000], // the default applies → recorded
+        [0, undefined, 1_000, null], // ttl 0 = never: no bound
+        [undefined, undefined, undefined, null], // nothing expires: no bound
+    ] as const)(
+        'records the applied expiry in meta: ttl=%s, step expires=+%s, defaultTtl=%s → %s',
+        async (ttl, expiresIn, defaultTtl, expected) => {
+            vi.useFakeTimers({ now: NOW });
+            const store = new WfStateStoreMemory();
+            const strategy = new HandleStateStrategy({ store, defaultTtl });
+            const minted = await mintWfStateToken(
+                inviteWorkflow(
+                    expiresIn === undefined ? undefined : NOW + expiresIn,
+                ),
+                { strategy, schemaId: 'invite', context: { email: 'x' }, ttl },
+            );
+            const meta = (await strategy.retrieve(minted.token!))!.meta;
+            if (expected === null) {
+                expect(meta?.[WF_MINTED_EXPIRY_KEY]).toBeUndefined();
+                expect(minted.expiresAt).toBe(0);
+            } else {
+                expect(meta?.[WF_MINTED_EXPIRY_KEY]).toBe(NOW + expected);
+                expect(minted.expiresAt).toBe(NOW + expected);
+                expect(peek(store).get(minted.token!)!.expiresAt).toBe(
+                    NOW + expected,
+                );
+            }
+        },
+    );
+
+    it('a ttl-only strategy (no expiresAtFor) records the caller bounds, nothing for its own default', async () => {
+        vi.useFakeTimers({ now: NOW });
+        const store = new WfStateStoreMemory();
+        // one strategy: its handles are distinct, so both entries stay in the store
+        const strategy = ttlOnlyStrategy(store);
+        const m = await mintWfStateToken(inviteWorkflow(NOW + 5_000), {
+            strategy,
+            schemaId: 'invite',
+            context: { email: 'x' },
+            ttl: 60_000,
+        });
+        const bare = await mintWfStateToken(inviteWorkflow(), {
+            strategy,
+            schemaId: 'invite',
+            context: { email: 'x' },
+        });
+        expect(bare.token).not.toBe(m.token);
+        expect(
+            peek(store).get(m.token!)!.state.meta?.[WF_MINTED_EXPIRY_KEY],
+        ).toBe(NOW + 5_000);
+        expect(peek(store).get(bare.token!)!.state.meta).toBeUndefined();
+    });
+
+    it('caller meta cannot set the reserved key', async () => {
+        vi.useFakeTimers({ now: NOW });
+        const strategy = new HandleStateStrategy({
+            store: new WfStateStoreMemory(),
+        });
+        const spoof = { [WF_MINTED_EXPIRY_KEY]: NOW + 1, source: 'admin' };
+        const unbounded = await mintWfStateToken(inviteWorkflow(), {
+            strategy,
+            schemaId: 'invite',
+            context: { email: 'x' },
+            meta: spoof,
+        });
+        expect((await strategy.retrieve(unbounded.token!))!.meta).toEqual({
+            source: 'admin',
+        });
+        const bounded = await mintWfStateToken(inviteWorkflow(), {
+            strategy,
+            schemaId: 'invite',
+            context: { email: 'x' },
+            meta: spoof,
+            ttl: 60_000,
+        });
+        expect((await strategy.retrieve(bounded.token!))!.meta).toEqual({
+            source: 'admin',
+            [WF_MINTED_EXPIRY_KEY]: NOW + 60_000,
         });
     });
 });

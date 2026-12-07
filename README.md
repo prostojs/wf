@@ -381,7 +381,7 @@ Workflow outlets deliver pauses to the outside world (HTTP forms, emails, pendin
 ```ts
 import { outlet, outletHttp, outletEmail } from '@prostojs/wf/outlets';
 import { EncapsulatedStateStrategy, HandleStateStrategy, WfStateStoreMemory } from '@prostojs/wf/outlets';
-import { mintWfStateToken, hashWfHandle, resolveExpiresAt } from '@prostojs/wf/outlets';
+import { mintWfStateToken, WF_MINTED_EXPIRY_KEY, hashWfHandle, resolveExpiresAt } from '@prostojs/wf/outlets';
 ```
 
 ### Step Helpers
@@ -630,11 +630,22 @@ if (token) await sendInviteEmail(`https://app.example.com/invite?wfs=${token}`);
   returned; with neither, the strategy's `defaultTtl`. `ttl: 0` means "never"
   (and loses to a step's `expires`); a negative, `NaN` or infinite `ttl`
   throws a `TypeError` before the flow runs.
-- A strategy with `persistEntry` gets `{ ttl, expiresAt }` and the result's
-  `expiresAt` is the absolute expiry it applied (`0` = never). A strategy
-  without it receives the earlier bound as a `ttl` (at least 1 ms, so a bound
-  already past means "expired now"), and the result's `expiresAt` is
-  `undefined`.
+- The expiry is the token's, not just its first pause's. It is recorded in
+  `state.meta[WF_MINTED_EXPIRY_KEY]` (`'__wfMintedExpiry'`, an absolute ms
+  timestamp; reserved, so a value in your `meta` is dropped). A layer that
+  resumes the token and persists a later pause under the same token keeps
+  that key in `state.meta` and persists the pause with the earlier of its own
+  expiry (`strategy.expiresAtFor()` reports the default) and the recorded
+  one, as `expiresAt` and as the `ttl` left (for a `persist()` that reads
+  only `ttl`). A form asked again after invalid input then never extends the
+  link. The `@wooksjs/event-wf` outlet trigger does this. A pause persisted
+  under a new token drops the key: that token has its own lifetime. Nothing
+  is recorded when the token never expires, or when only a default the
+  strategy cannot report (no `expiresAtFor`) applies.
+- With `persistEntry`, the result's `expiresAt` is the absolute expiry the
+  strategy applied (`0` = never). A strategy without it receives the expiry
+  as a `ttl` (at least 1 ms, so a bound already past means "expired now"),
+  and the result's `expiresAt` is `undefined`.
 - `meta` (object, or a function of `{ inputRequired, output }`) is merged into
   `state.meta`; `strategy` may be a function that picks the strategy from the
   pause request.

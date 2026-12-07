@@ -1,8 +1,25 @@
 import type { TFlowOutput } from '../types';
 import type { WfState } from './types';
 import type { WfStateStrategy } from './state/strategy';
-import { assertBound, foldToTtl } from './state/ttl';
+import { assertBound, foldToTtl, resolveExpiresAt } from './state/ttl';
 import type { WfPersistOptions } from './state/ttl';
+
+/**
+ * The `state.meta` key under which `mintWfStateToken` records the absolute
+ * expiry (ms timestamp) it minted the token with. Reserved: a value passed in
+ * `meta` is dropped. Not set when the token never expires, or when only a
+ * default the strategy cannot report (no `expiresAtFor()`) applies.
+ *
+ * It is the token's expiry, not just its first pause's. A layer that resumes
+ * the token and persists a later pause under the SAME token (as the
+ * `@wooksjs/event-wf` outlet trigger does) keeps the key in `state.meta` and
+ * persists the pause with the earlier of its own expiry (`expiresAtFor()`
+ * reports the strategy default) and this one, as `expiresAt` and as the
+ * `ttl` left (for a `persist()` that reads only `ttl`). A form asked again
+ * after invalid input then never extends the link. A pause persisted under a
+ * new token drops the key: that token has its own lifetime.
+ */
+export const WF_MINTED_EXPIRY_KEY = '__wfMintedExpiry';
 
 /**
  * Anything that can start a workflow. `Workflow` from `@prostojs/wf` fits;
@@ -29,11 +46,12 @@ export interface WfMintOptions<T, IR> {
     /** Input for the first step. */
     input?: unknown;
     /**
-     * Token lifetime in ms. `0` = never expires; any other value must be a
-     * positive finite number (negative, `NaN` and `Infinity` throw a
-     * `TypeError` before the flow runs). When the pausing step also returned
-     * `expires`, the EARLIER of the two wins; with neither, the strategy's
-     * `defaultTtl` applies.
+     * Token lifetime in ms, counted from the mint. `0` = never expires; any
+     * other value must be a positive finite number (negative, `NaN` and
+     * `Infinity` throw a `TypeError` before the flow runs). When the pausing
+     * step also returned `expires`, the EARLIER of the two wins; with
+     * neither, the strategy's `defaultTtl` applies. The resulting expiry is
+     * recorded in `state.meta[WF_MINTED_EXPIRY_KEY]` (see there).
      */
     ttl?: number;
     /**
@@ -87,6 +105,9 @@ export type WfMintResult<T, IR> =
  * least 1 ms. The token is always freshly minted, never a caller-chosen
  * handle.
  *
+ * The applied expiry is recorded in `state.meta[WF_MINTED_EXPIRY_KEY]`, as
+ * the bound for later pauses under the same token (see there).
+ *
  * The token is the strategy's raw token. A token that must resume through a
  * `@wooksjs/event-wf` outlet trigger also needs the strategy-name prefix that
  * trigger expects; mint those with `mintWfToken()` from `@wooksjs/event-wf`.
@@ -131,16 +152,28 @@ export async function mintWfStateToken<T, IR>(
         typeof options.meta === 'function'
             ? options.meta({ inputRequired, output })
             : options.meta;
-    const state: WfState = extraMeta
-        ? {
-              ...(output.state as WfState),
-              meta: { ...output.state.meta, ...extraMeta },
-          }
-        : (output.state as WfState);
     const wanted: WfPersistOptions = {};
     if (ttl !== undefined) wanted.ttl = ttl;
     if (output.expires) wanted.expiresAt = output.expires;
-    const persistOptions = Object.keys(wanted).length ? wanted : undefined;
+    const asked = Object.keys(wanted).length ? wanted : undefined;
+    // The token's absolute expiry: the strategy's answer (its default
+    // included), else the caller's own bounds. Persisted as the `expiresAt`
+    // (no later than any bound asked), so the recorded value is the applied one.
+    const now = Date.now();
+    const minted =
+        strategy.expiresAtFor?.(asked, now) ??
+        resolveExpiresAt(asked, undefined, now);
+    const persistOptions = minted ? { expiresAt: minted } : asked;
+    const meta: Record<string, unknown> = {
+        ...output.state.meta,
+        ...extraMeta,
+    };
+    delete meta[WF_MINTED_EXPIRY_KEY];
+    if (minted) meta[WF_MINTED_EXPIRY_KEY] = minted;
+    const state: WfState =
+        output.state.meta || Object.keys(meta).length
+            ? { ...(output.state as WfState), meta }
+            : (output.state as WfState);
     if (strategy.persistEntry) {
         const { token, expiresAt } = await strategy.persistEntry(
             state,
