@@ -1,3 +1,12 @@
+## [0.3.3](https://github.com/prostojs/wf/compare/v0.3.2...v0.3.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **outlets:** a minted token keeps its expiry across re-pauses under the same handle ([35ee484](https://github.com/prostojs/wf/commit/35ee484ff1babaef0aadd70f5cca551b61f6a412))
+
+
+
 ## [0.3.2](https://github.com/prostojs/wf/compare/v0.3.1...v0.3.2) (2026-12-06)
 
 
