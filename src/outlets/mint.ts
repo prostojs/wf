@@ -13,11 +13,11 @@ import type { WfPersistOptions } from './state/ttl';
  * It is the token's expiry, not just its first pause's. A layer that resumes
  * the token and persists a later pause under the SAME token (as the
  * `@wooksjs/event-wf` outlet trigger does) keeps the key in `state.meta` and
- * persists the pause with the earlier of its own expiry (`expiresAtFor()`
- * reports the strategy default) and this one, as `expiresAt` and as the
- * `ttl` left (for a `persist()` that reads only `ttl`). A form asked again
- * after invalid input then never extends the link. A pause persisted under a
- * new token drops the key: that token has its own lifetime.
+ * persists the pause with this expiry, or with the step's own `expires` when
+ * that is earlier (the strategy default does not apply), as `expiresAt` and
+ * as the `ttl` left (for a `persist()` that reads only `ttl`). A form asked
+ * again after invalid input then never extends the link. A pause persisted
+ * under a new token drops the key: that token has its own lifetime.
  */
 export const WF_MINTED_EXPIRY_KEY = '__wfMintedExpiry';
 

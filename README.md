@@ -634,14 +634,14 @@ if (token) await sendInviteEmail(`https://app.example.com/invite?wfs=${token}`);
   `state.meta[WF_MINTED_EXPIRY_KEY]` (`'__wfMintedExpiry'`, an absolute ms
   timestamp; reserved, so a value in your `meta` is dropped). A layer that
   resumes the token and persists a later pause under the same token keeps
-  that key in `state.meta` and persists the pause with the earlier of its own
-  expiry (`strategy.expiresAtFor()` reports the default) and the recorded
-  one, as `expiresAt` and as the `ttl` left (for a `persist()` that reads
-  only `ttl`). A form asked again after invalid input then never extends the
-  link. The `@wooksjs/event-wf` outlet trigger does this. A pause persisted
-  under a new token drops the key: that token has its own lifetime. Nothing
-  is recorded when the token never expires, or when only a default the
-  strategy cannot report (no `expiresAtFor`) applies.
+  that key in `state.meta` and persists the pause with the recorded expiry,
+  or with the step's own `expires` when that is earlier (the strategy default
+  does not apply), as `expiresAt` and as the `ttl` left (for a `persist()`
+  that reads only `ttl`). A form asked again after invalid input then never
+  extends the link. The `@wooksjs/event-wf` outlet trigger does this. A pause
+  persisted under a new token drops the key: that token has its own lifetime.
+  Nothing is recorded when the token never expires, or when only a default
+  the strategy cannot report (no `expiresAtFor`) applies.
 - With `persistEntry`, the result's `expiresAt` is the absolute expiry the
   strategy applied (`0` = never). A strategy without it receives the expiry
   as a `ttl` (at least 1 ms, so a bound already past means "expired now"),
