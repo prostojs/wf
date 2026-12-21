@@ -1,3 +1,12 @@
+## [0.3.5](https://github.com/prostojs/wf/compare/v0.3.4...v0.3.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* resume re-asks a condition that failed to evaluate, keeps the paused iteration and delivers the input once ([f5f2851](https://github.com/prostojs/wf/commit/f5f2851bbeb18c533aa5ddc4fe86a741e8ffcaaf))
+
+
+
 ## [0.3.4](https://github.com/prostojs/wf/compare/v0.3.3...v0.3.4) (2026-12-07)
 
 
