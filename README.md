@@ -119,8 +119,10 @@ const result = await flow.start('sequence1', { result: 1 });
 If a workflow gets interrupted due to an error or a requirement for additional input, it can be resumed using the saved state:
 
 ```ts
-const result = await flow.resume('sequence1', savedState, additionalInput);
+const result = await flow.resume(savedState, additionalInput);
 ```
+
+A resume re-enters exactly the interrupted step. Neither the `condition` of that step (or of the groups around it) nor an enclosing `while` is evaluated again before it runs, so a step may change its own condition before it pauses. The next steps, and every further loop iteration, evaluate theirs as usual. The input goes to the interrupted step only.
 
 ## Deep dive in FLows
 
@@ -310,7 +312,7 @@ Once we receive the required inputs from the user, we can resume the workflow:
 
 ```ts
 // resuming flow when get inputs from user
-await AuthFlow.resume('login', result.state, input); // where input is { username, password } from user
+await AuthFlow.resume(result.state, input); // where input is { username, password } from user
 ```
 
 ## While Loops in Workflows
@@ -352,6 +354,8 @@ flow.register('machineMonitor', [
 
 In this case, we check the machine's temperature while it's running. If the temperature goes above the safe limit, we break the loop and stop the machine.
 
+`break` ends the enclosing `steps` list. In the body of a `while` that ends the loop; in a group nested inside the body it ends only that group, and the iteration goes on after it.
+
 ### Continuing the Loop
 
 Suppose we are validating a list of data entries. If we encounter an invalid entry, we want to skip it and continue with the next one.
@@ -370,7 +374,7 @@ flow.register('dataValidation', [
 ]);
 ```
 
-In this example, we validate each data entry. If an entry is not valid, we skip processing it and continue to the next entry. After validating all entries, we log the invalid ones.
+In this example, we validate each data entry. If an entry is not valid, we skip processing it and continue to the next entry. Like `break`, `continue` acts on the enclosing `steps` list, so in a nested group it only leaves that group. After validating all entries, we log the invalid ones.
 
 These examples better illustrate how the 'while', 'break', and 'continue' constructs can be utilized in real-world scenarios to create dynamic and flexible workflows.
 
@@ -831,21 +835,21 @@ Starts a workflow by its schema ID.
 
 - `schemaId`: The ID of the schema to start.
 - `inputContext`: The initial context to pass into the workflow.
-- `input` (optional): The initial input for the first step, if required.
+- `input` (optional): The initial input for the first step, if required. A step skipped by its `condition` leaves the input for the next one. A `steps` group that passed its `condition`, and a `break` or `continue` item, use it up, even when no step ran in them.
 
 **Returns**
 
 A promise that resolves to the final output of the workflow.
 
-### `workflow.resume(schemaId, state, input)`
+### `workflow.resume(state, input, spy?)`
 
 Resumes (or retries) an interrupted workflow from a saved state.
 
 **Parameters**
 
-- `schemaId`: The ID of the schema to resume.
-- `state`: An object containing the indexes and context from the flow result state.
+- `state`: The state of the interrupted run (`result.state`): its schema ID, indexes and context.
 - `input`: Input for the interrupted step.
+- `spy` (optional): A function called with the events of this run.
 
 **Returns**
 

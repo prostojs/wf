@@ -266,8 +266,13 @@ export class Workflow<T, IR> {
         const schema = opts.schema;
         const level = opts.level || 0;
         const indexes = (opts.indexes = opts.indexes || []);
-        const startIndex = indexes[level] || 0;
-        let skipCondition = indexes.length > level + 1; // skip condition when re-try (resume)
+        const saved = indexes[level] ?? 0;
+        // A negated index marks an item whose condition failed to evaluate:
+        // the item was never entered, so a resume must ask the condition.
+        const startIndex = saved < 0 ? ~saved : saved;
+        // A resume re-enters the paused item: its condition already passed.
+        let skipCondition = indexes.length > level && saved >= 0;
+        let askingCondition = false;
         indexes[level] = startIndex;
         let input = opts.input;
         let result: TFlowMutable<T, IR> = {
@@ -283,6 +288,8 @@ export class Workflow<T, IR> {
         );
         try {
             for (let i = startIndex; i < schema.length; i++) {
+                // deeper indexes belong to the re-entered item only
+                if (i > startIndex) indexes.length = level + 1;
                 indexes[level] = i;
                 const item = this.normalizeWorkflowItem(schema[i], prefix);
                 if (item.continueFn) {
@@ -312,15 +319,19 @@ export class Workflow<T, IR> {
                     }
                 }
                 if (!skipCondition && item.conditionFn) {
-                    if (
-                        !(await this.callConditionFn(
-                            opts.spy,
-                            'eval-condition-fn',
-                            item.conditionFn,
-                            result,
-                        ))
-                    )
+                    askingCondition = true;
+                    const passed = await this.callConditionFn(
+                        opts.spy,
+                        'eval-condition-fn',
+                        item.conditionFn,
+                        result,
+                    );
+                    askingCondition = false;
+                    if (!passed) {
+                        // a resumed answer was meant for this item only
+                        if (saved < 0) input = undefined;
                         continue;
+                    }
                 }
                 skipCondition = false;
                 if (typeof item.stepId === 'string') {
@@ -366,8 +377,10 @@ export class Workflow<T, IR> {
                     }
                     this.emit(opts.spy, 'step', item.stepId, result, ms);
                 } else if (item.steps) {
+                    // the paused iteration was already allowed by `while`
+                    let reentering = indexes.length > level + 1;
                     while (true) {
-                        if (item.whileFn) {
+                        if (item.whileFn && !reentering) {
                             if (
                                 !(await this.callConditionFn(
                                     opts.spy,
@@ -378,6 +391,7 @@ export class Workflow<T, IR> {
                             )
                                 break;
                         }
+                        reentering = false;
                         result = await this.loopInto('subflow', {
                             schemaId: opts.schemaId,
                             schema: item.steps,
@@ -387,6 +401,7 @@ export class Workflow<T, IR> {
                             level: level + 1,
                             spy: opts.spy,
                         });
+                        input = undefined; // delivered: not for the next iteration
                         if (!item.whileFn || result.break || result.interrupt)
                             break;
                     }
@@ -396,6 +411,7 @@ export class Workflow<T, IR> {
                 input = undefined;
             }
         } catch (e) {
+            if (askingCondition) indexes[level] = ~indexes[level];
             // Function handlers throw StepRetriableError; string handlers return it (handled above).
             if (e instanceof StepRetriableError) {
                 retriableError(e as StepRetriableError<IR>);
@@ -434,7 +450,7 @@ export class Workflow<T, IR> {
             event === 'subflow' ? '' : opts.schemaId,
             result,
         );
-        indexes.pop();
+        indexes.length = level;
         return result;
     }
 
