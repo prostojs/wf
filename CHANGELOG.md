@@ -1,3 +1,12 @@
+## [0.3.6](https://github.com/prostojs/wf/compare/v0.3.5...v0.3.6) (2026-12-22)
+
+
+### Features
+
+* a while loop that never pauses fails after maxRounds rounds (default 10 000) ([b4407dd](https://github.com/prostojs/wf/commit/b4407ddcc271d534229876b0774b6a5b5488313a))
+
+
+
 ## [0.3.5](https://github.com/prostojs/wf/compare/v0.3.4...v0.3.5) (2026-12-21)
 
 
