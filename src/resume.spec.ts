@@ -451,4 +451,42 @@ describe('resume re-enters exactly the paused step', () => {
         expect(r.finished).toBe(true);
         expect(log).toEqual(['a', 'inc', 'a', 'inc']);
     });
+
+    // WHY: a step that returns without pausing while its loop condition stays
+    // true held the process: one request, forever.
+    it('a loop that never pauses fails after 10 000 rounds', async () => {
+        let runs = 0;
+        const flow = new Workflow<Ctx, unknown>([
+            createStep<Ctx>('a', { handler: () => void runs++ }),
+        ]);
+        flow.register('f', [{ steps: ['a', { while: 'true', steps: ['a'] }] }]);
+        await expect(flow.start('f', {})).rejects.toThrow(
+            'The loop at [0, 1] of "f" ran 10000 rounds without a pause',
+        );
+        expect(runs).toBe(10_001);
+    });
+
+    it('`maxRounds` sets the limit; reaching it exactly is fine', async () => {
+        const schema = (maxRounds: number) => [
+            { while: 'n < 3', maxRounds, steps: ['inc'] },
+        ];
+        const inc = { inc: (ctx: Ctx) => void ctx.n++ };
+        const ok = await harness(schema(3), inc).flow.start('f', { n: 0 });
+        expect(ok.finished).toBe(true);
+        await expect(
+            harness(schema(2), inc).flow.start('f', { n: 0 }),
+        ).rejects.toThrow('ran 2 rounds');
+    });
+
+    it('a pause starts the count anew', async () => {
+        const { flow } = harness(
+            [{ while: 'true', maxRounds: 2, steps: ['ask'] }],
+            { ask: (_ctx, input) => (input ? undefined : pause) },
+        );
+        let r = await flow.start('f', {});
+        for (let i = 0; i < 5; i++) {
+            r = await flow.resume(r.state, 'yes');
+            expect(r.inputRequired).toBe('code');
+        }
+    });
 });

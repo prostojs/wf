@@ -84,6 +84,11 @@ export interface TWorkflowStepSchemaObj<T, I> {
 export interface TSubWorkflowSchemaObj<T> {
     condition?: string | TWorkflowStepConditionFn<T>;
     while?: string | TWorkflowStepConditionFn<T>;
+    /**
+     * How many rounds of the `while` loop one run may take without pausing
+     * (default 10 000); one more fails the run. A resume counts anew.
+     */
+    maxRounds?: number;
     steps: TWorkflowSchema<T>;
     id?: never;
 }

@@ -14,6 +14,9 @@ import { Step } from './step';
 import { FtringsPool } from '@prostojs/ftring';
 import { TWorkflowSpy } from './spy';
 
+/** Rounds a `while` loop may take without a pause; see `TSubWorkflowSchemaObj.maxRounds`. */
+const MAX_LOOP_ROUNDS = 10_000;
+
 interface TFlowMutable<T, IR> {
     state: TFlowState<T>;
     finished: boolean;
@@ -379,7 +382,8 @@ export class Workflow<T, IR> {
                 } else if (item.steps) {
                     // the paused iteration was already allowed by `while`
                     let reentering = indexes.length > level + 1;
-                    while (true) {
+                    const maxRounds = item.maxRounds ?? MAX_LOOP_ROUNDS;
+                    for (let round = 1; ; round++) {
                         if (item.whileFn && !reentering) {
                             if (
                                 !(await this.callConditionFn(
@@ -392,6 +396,12 @@ export class Workflow<T, IR> {
                                 break;
                         }
                         reentering = false;
+                        // a loop that neither pauses nor ends would spin forever
+                        if (round > maxRounds) {
+                            throw new Error(
+                                `The loop at [${indexes.slice(0, level + 1).join(', ')}] of "${opts.schemaId}" ran ${maxRounds} rounds without a pause. Raise its "maxRounds" if it needs more.`,
+                            );
+                        }
                         result = await this.loopInto('subflow', {
                             schemaId: opts.schemaId,
                             schema: item.steps,
@@ -482,6 +492,7 @@ export class Workflow<T, IR> {
         continueFn?: string | TWorkflowStepConditionFn<T>;
         breakFn?: string | TWorkflowStepConditionFn<T>;
         whileFn?: string | TWorkflowStepConditionFn<T>;
+        maxRounds?: number;
     } {
         const stepId = this.getItemStepId(item, prefix);
         const input =
@@ -506,6 +517,7 @@ export class Workflow<T, IR> {
             breakFn,
             input,
             whileFn,
+            maxRounds: (item as TSubWorkflowSchemaObj<T>).maxRounds,
         };
     }
 

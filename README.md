@@ -354,6 +354,8 @@ flow.register('machineMonitor', [
 
 In this case, we check the machine's temperature while it's running. If the temperature goes above the safe limit, we break the loop and stop the machine.
 
+A loop may run 10 000 rounds in one go. When it takes one more without pausing for input, the run fails with an error, so a loop that never ends cannot hang the process. Set `maxRounds` next to `while` for a loop that needs more (or fewer) rounds; a resume counts from zero.
+
 `break` ends the enclosing `steps` list. In the body of a `while` that ends the loop; in a group nested inside the body it ends only that group, and the iteration goes on after it.
 
 ### Continuing the Loop
