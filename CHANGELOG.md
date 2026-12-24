@@ -1,3 +1,12 @@
+## [0.3.7](https://github.com/prostojs/wf/compare/v0.3.6...v0.3.7) (2026-12-24)
+
+
+### Bug Fixes
+
+* **outlets:** the length of an encapsulated token shows the size of its state only in 256-byte steps ([53f3209](https://github.com/prostojs/wf/commit/53f3209a50aeffa83913bc3473a58d152ca5b0a9))
+
+
+
 ## [0.3.6](https://github.com/prostojs/wf/compare/v0.3.5...v0.3.6) (2026-12-22)
 
 
