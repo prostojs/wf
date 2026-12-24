@@ -17,7 +17,8 @@ import type { WfPersistOptions } from './state/ttl';
  * that is earlier (the strategy default does not apply), as `expiresAt` and
  * as the `ttl` left (for a `persist()` that reads only `ttl`). A form asked
  * again after invalid input then never extends the link. A pause persisted
- * under a new token drops the key: that token has its own lifetime.
+ * under a new token drops the key: that token has its own lifetime. (That
+ * trigger records the key in the same way for a token it delivers out of band.)
  */
 export const WF_MINTED_EXPIRY_KEY = '__wfMintedExpiry';
 
