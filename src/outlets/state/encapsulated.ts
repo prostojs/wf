@@ -32,9 +32,11 @@ const BLOCK = 256;
  * Token format: `base64url(iv[12] + authTag[16] + ciphertext)`
  *
  * The state is padded before encryption, so the length of a token tells its
- * holder the size of the state only in steps of 256 bytes. It does not hide a
- * larger difference: keep what the holder must not learn (whether an account
- * exists) out of the state, or use `HandleStateStrategy`.
+ * holder the size of the state only in steps of 256 bytes. A small difference
+ * can still cross a step: keep what the holder must not learn (whether an
+ * account exists) out of the state, or use `HandleStateStrategy`. The padding
+ * adds up to about 340 characters: a large state in a cookie can reach the
+ * browser's limit of 4096 bytes, so use `HandleStateStrategy` there.
  *
  * ## Security warning — replay
  *

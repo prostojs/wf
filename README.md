@@ -428,7 +428,11 @@ const state = await strategy.retrieve(token);         // null if expired/tampere
 ```
 
 The state is padded before encryption: the length of a token shows the size of
-the state only in steps of 256 bytes.
+the state only in steps of 256 bytes. A small difference can still cross a
+step, so keep facts the holder must not learn (whether an account exists) out
+of the state. The padding adds up to about 340 characters: a large state in a
+cookie can reach the browser's limit of 4096 bytes. Use `HandleStateStrategy`
+there.
 
 **HandleStateStrategy** — server-side storage with short opaque handles. Supports
 true single-use tokens via atomic `consume()`. **Required for security-sensitive
