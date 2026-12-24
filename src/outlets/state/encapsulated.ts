@@ -20,6 +20,9 @@ export interface EncapsulatedStateConfig {
     defaultTtl?: number;
 }
 
+/** The encrypted JSON is padded with spaces to a multiple of this many bytes. */
+const BLOCK = 256;
+
 /**
  * Self-contained AES-256-GCM encrypted state strategy.
  *
@@ -27,6 +30,11 @@ export interface EncapsulatedStateConfig {
  * transport (cookie, URL param, hidden field). No server-side storage needed.
  *
  * Token format: `base64url(iv[12] + authTag[16] + ciphertext)`
+ *
+ * The state is padded before encryption, so the length of a token tells its
+ * holder the size of the state only in steps of 256 bytes. It does not hide a
+ * larger difference: keep what the holder must not learn (whether an account
+ * exists) out of the state, or use `HandleStateStrategy`.
  *
  * ## Security warning — replay
  *
@@ -129,7 +137,10 @@ export class EncapsulatedStateStrategy implements WfStateStrategy {
         options: WfPersistOptions | undefined,
     ): WfPersistedEntry {
         const exp = appliedExpiry(options, this.config.defaultTtl);
-        const payload = JSON.stringify({ s: state, e: exp });
+        const json = JSON.stringify({ s: state, e: exp });
+        const size = Buffer.byteLength(json);
+        // JSON.parse() ignores the trailing spaces
+        const payload = json + ' '.repeat((BLOCK - (size % BLOCK)) % BLOCK);
 
         const iv = randomBytes(12);
         const cipher = createCipheriv('aes-256-gcm', this.key, iv);

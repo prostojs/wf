@@ -427,6 +427,9 @@ const token = await strategy.persist(result.state);  // encrypted base64url stri
 const state = await strategy.retrieve(token);         // null if expired/tampered
 ```
 
+The state is padded before encryption: the length of a token shows the size of
+the state only in steps of 256 bytes.
+
 **HandleStateStrategy** — server-side storage with short opaque handles. Supports
 true single-use tokens via atomic `consume()`. **Required for security-sensitive
 flows** (auth, password reset, invite accept, financial operations).

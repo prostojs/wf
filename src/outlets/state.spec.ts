@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { EncapsulatedStateStrategy } from './state/encapsulated';
 import { HandleStateStrategy } from './state/handle';
 import { WfStateStoreMemory } from './state/memory';
@@ -63,6 +63,44 @@ describe('EncapsulatedStateStrategy', () => {
         // Can consume again (stateless)
         const again = await strategy.consume(token);
         expect(again).toEqual(testState);
+    });
+
+    it('a token shows the size of its state only in blocks of 256 bytes', async () => {
+        const token = (user: string) =>
+            strategy.persist({
+                schemaId: 'recover',
+                context: { user },
+                indexes: [0],
+            });
+        // iv (12) + tag (16) + n blocks, whatever the state holds
+        const cipherBytes = async (user: string) =>
+            Buffer.from(await token(user), 'base64url').length - 28;
+        const lengths = new Set<number>();
+        for (const user of ['', 'alice', 'é'.repeat(40), 'x'.repeat(150)]) {
+            expect(await strategy.retrieve(await token(user))).toMatchObject({
+                context: { user },
+            });
+            lengths.add((await token(user)).length);
+            expect(await cipherBytes(user)).toBe(256);
+        }
+        expect(lengths.size).toBe(1);
+        // every length across a block boundary is a whole number of blocks
+        for (let n = 180; n < 440; n++) {
+            expect((await cipherBytes('x'.repeat(n))) % 256).toBe(0);
+        }
+    });
+
+    it('reads a token whose state is not padded', async () => {
+        const iv = randomBytes(12);
+        const cipher = createCipheriv('aes-256-gcm', secret, iv);
+        const body = Buffer.concat([
+            cipher.update(JSON.stringify({ s: testState, e: 0 }), 'utf8'),
+            cipher.final(),
+        ]);
+        const token = Buffer.concat([iv, cipher.getAuthTag(), body]);
+        expect(await strategy.retrieve(token.toString('base64url'))).toEqual(
+            testState,
+        );
     });
 
     it('returns null for empty/short token', async () => {
@@ -191,7 +229,11 @@ describe('HandleStateStrategy', () => {
         expect(before?.expiresAt).toBeUndefined();
 
         // Re-persist with a finite TTL — expiresAt should now be set
-        await strategy.persist(testState, { ttl: 60_000 }, { handle: 'sliding' });
+        await strategy.persist(
+            testState,
+            { ttl: 60_000 },
+            { handle: 'sliding' },
+        );
         const after = await store.get('sliding');
         expect(after?.expiresAt).toBeGreaterThan(Date.now());
     });
